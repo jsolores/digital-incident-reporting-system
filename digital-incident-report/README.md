@@ -151,6 +151,32 @@ ON inventory_items FOR ALL
 USING (auth.jwt() ->> 'role' = 'admin');  -- Adjust based on your role setup
 ```
 
+Created incident report table in supabase
+```
+create table if not exists public.incident_reports (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null default '',
+  student_no text not null default '',
+  course_code text not null default '',
+  instructor text not null default '',
+  designation text not null default '',
+  date_time timestamptz not null,
+  location text not null default '',
+  contact_detail text not null default '',
+  witness text not null default '',
+  description text not null default '',
+  injury_details text not null default '',
+  emergency_personnel text not null default '',
+  emergency_response text not null default '',
+  reported_by text not null default '',
+  damaged_items jsonb not null default '[]'::jsonb,
+  damage_count integer not null default 0,
+  status text not null default 'Pending',
+  created_at timestamptz not null default now()
+);
+```
+
 ## Features
 
 - When incidents are added/edited/deleted, inventory quantities automatically adjust
