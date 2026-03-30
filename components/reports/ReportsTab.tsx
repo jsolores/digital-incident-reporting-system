@@ -124,8 +124,8 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
         await deleteBrokenItemsByIncidentId(id)
         await loadBrokenItems()
       }
-      // If status is changing FROM Resolved to a non-resolved status, restore broken items
-      else if (previousStatus === 'Resolved' && status !== 'Resolved') {
+      // If status changes away from Resolved, restore broken items
+      else if (previousStatus === 'Resolved') {
         // Re-add broken items from the incident's damaged items
         if (report.damagedItems && report.damagedItems.length > 0) {
           for (const item of report.damagedItems) {
