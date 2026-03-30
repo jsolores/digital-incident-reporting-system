@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
+import { cookies } from 'next/headers'
 
 export type DamagedItemPayload = {
   item_id: string
@@ -460,6 +461,13 @@ export async function deleteIncidentReport(id: string) {
 }
 
 export async function updateIncidentReportStatus(id: string, status: IncidentStatus) {
+  const cookieStore = await cookies()
+  const accessMode = cookieStore.get('cdm_access_mode')?.value
+
+  if (accessMode === 'personnel') {
+    throw new Error('Only admins can change incident report status.')
+  }
+
   const supabase = await createClient()
 
   const {

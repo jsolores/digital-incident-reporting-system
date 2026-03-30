@@ -15,6 +15,8 @@ import {
 import { getBrokenItems, deleteBrokenItemsByIncidentId, addBrokenItem } from '@/lib/actions/brokenItems'
 
 type TabType = 'damaged' | 'incidents'
+type PrintMode = 'incident-report' | 'incident-ticket' | 'both'
+type AccessMode = 'admin' | 'personnel'
 
 interface ReportsTabProps {
   onBrokenItemsUpdate?: (count: number) => void
@@ -27,6 +29,40 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
   const [openIncidentDialog, setOpenIncidentDialog] = useState(false)
   const [editingReport, setEditingReport] = useState<any | null>(null)
   const [incidentSearch, setIncidentSearch] = useState('')
+  const [accessMode, setAccessMode] = useState<AccessMode>('admin')
+
+  const resolveAccessMode = (): AccessMode => {
+    const storedMode = window.localStorage.getItem('cdm_access_mode')
+    if (storedMode === 'admin' || storedMode === 'personnel') {
+      return storedMode
+    }
+
+    const cookieMode = document.cookie
+      .split('; ')
+      .find((entry) => entry.startsWith('cdm_access_mode='))
+      ?.split('=')[1]
+
+    if (cookieMode === 'admin' || cookieMode === 'personnel') {
+      return cookieMode
+    }
+
+    return 'admin'
+  }
+
+  useEffect(() => {
+    const syncAccessMode = () => {
+      setAccessMode(resolveAccessMode())
+    }
+
+    syncAccessMode()
+    window.addEventListener('storage', syncAccessMode)
+    window.addEventListener('cdm-access-mode-change', syncAccessMode as EventListener)
+
+    return () => {
+      window.removeEventListener('storage', syncAccessMode)
+      window.removeEventListener('cdm-access-mode-change', syncAccessMode as EventListener)
+    }
+  }, [])
 
   const loadIncidentReports = async () => {
     try {
@@ -107,6 +143,11 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
     id: string,
     status: 'Pending' | 'Approved' | 'Rejected' | 'Resolved'
   ) => {
+    if (accessMode !== 'admin') {
+      alert('Only admins can change incident report status.')
+      return
+    }
+
     try {
       // Find the incident report to get its current status and damaged items
       const report = incidentReports.find(r => r.id === id)
@@ -186,7 +227,14 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
     }
   }
 
-  const handlePrintIncident = (report: any) => {
+  const handlePrintIncident = (report: any, mode: PrintMode = 'both') => {
+    const normalizedStatus = String(report?.status || '').toLowerCase()
+    const canPrintTicket = normalizedStatus === 'approved' || normalizedStatus === 'resolved'
+    if ((mode === 'incident-ticket' || mode === 'both') && !canPrintTicket) {
+      alert('Ticket printing is available only for approved or resolved incident reports.')
+      return
+    }
+
     const printWindow = window.open('', '_blank', 'width=900,height=700')
     if (!printWindow) return
     const logoUrl = `${window.location.origin}/logo.png`
@@ -252,52 +300,51 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
       .join('\n')
       .trim()
 
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Incident Report Form</title>
-          <style>
-            * { box-sizing: border-box; }
-            body { margin: 0; background: #fff; color: #111; font-family: Arial, sans-serif; }
-            .page { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 14mm; }
-            .top { display: grid; grid-template-columns: 1fr 230px; gap: 10px; align-items: start; margin-bottom: 10px; }
-            .brand { display: flex; align-items: flex-start; gap: 10px; }
-            .logo { width: 42px; height: 42px; object-fit: contain; }
-            .title-1 { font-size: 18px; font-weight: 700; letter-spacing: .2px; line-height: 1.15; text-transform: uppercase; }
-            .title-2 { font-size: 18px; font-weight: 700; line-height: 1.15; text-transform: uppercase; }
-            .title-3 { font-size: 13px; font-weight: 700; margin-top: 2px; text-transform: uppercase; }
+    const primaryName = String(report.name || '').trim()
+    const reportedByName = String(report.reportedBy || '').trim()
+    const ticketStudentName =
+      primaryName.split(/\s+/).length === 1 && reportedByName.split(/\s+/).length > 1
+        ? reportedByName
+        : (primaryName || reportedByName)
 
-            table { width: 100%; border-collapse: collapse; }
-            .meta th, .meta td { border: 1px solid #000; padding: 4px 6px; font-size: 11px; text-align: left; }
-            .meta .head { background: #000; color: #fff; font-weight: 700; font-size: 12px; }
+    const getTicketSequence = () => {
+      if (!report?.id) return 1
 
-            .form { border: 2px solid #000; margin-top: 8px; }
-            .form td { border: 1px solid #000; padding: 4px 6px; font-size: 12px; vertical-align: top; }
-            .label { font-weight: 700; }
-            .value { white-space: pre-wrap; word-break: break-word; }
-            .h-witness { height: 72px; }
-            .h-desc { height: 220px; }
-            .h-injury { height: 72px; }
-            .h-emergency { height: 90px; }
-            .h-response { height: 110px; }
+      const sortedReports = [...incidentReports].sort((a, b) => {
+        const timeA = new Date(a.dateTime || '').getTime()
+        const timeB = new Date(b.dateTime || '').getTime()
 
-            .sign-row { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; font-size: 12px; }
-            .sign-label { font-weight: 700; margin-bottom: 24px; }
-            .line { border-bottom: 1px solid #000; height: 20px; margin-bottom: 6px; }
-            .small { font-weight: 700; }
+        if (Number.isNaN(timeA) && Number.isNaN(timeB)) {
+          return String(a.id || '').localeCompare(String(b.id || ''))
+        }
+        if (Number.isNaN(timeA)) return 1
+        if (Number.isNaN(timeB)) return -1
+        if (timeA !== timeB) return timeA - timeB
 
-            @media print {
-              .page { margin: 0; width: auto; min-height: auto; padding: 12mm; }
-              @page { 
-                size: A4 portrait; 
-                margin: 0;
-              }
-              body { margin: 0; }
-            }
-          </style>
-        </head>
-        <body>
-          <div class="page">
+        return String(a.id || '').localeCompare(String(b.id || ''))
+      })
+
+      const index = sortedReports.findIndex((entry) => entry.id === report.id)
+      return index >= 0 ? index + 1 : 1
+    }
+
+    const ticketYear = (() => {
+      const timestamp = new Date(report.dateTime || '').getTime()
+      if (Number.isNaN(timestamp)) return new Date().getFullYear()
+      return new Date(timestamp).getFullYear()
+    })()
+
+    const ticketNumber = String(getTicketSequence()).padStart(5, '0')
+    const ticketCode = `IR-${ticketYear}-${ticketNumber}`
+
+    const documentTitle =
+      mode === 'incident-report'
+        ? 'Incident Report Form'
+        : mode === 'incident-ticket'
+          ? 'Incident Report Ticket'
+          : 'Incident Report Form and Ticket'
+
+    const incidentReportSection = `
             <div class="top">
               <div class="brand">
                 <img src="${logoUrl}" alt="Colegio de Muntinlupa Logo" class="logo" />
@@ -398,17 +445,119 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
               </div>
             </div>
 
-            <div class="sign-row" style="margin-top: 20px;">
-              <div style="font-size: 11px;">
+            <div class="sign-row" style="margin-top: 8px;">
+              <div style="font-size: 10px;">
                 <span style="font-weight: 700;">Date:</span> ${escapeHtml(formatDate(report.dateTime || ''))}
               </div>
-              <div style="font-size: 11px;">
+              <div style="font-size: 10px;">
                 <span style="font-weight: 700;">Date:</span> ${escapeHtml(formatDate(report.dateTime || ''))}
               </div>
-              <div style="font-size: 11px;">
+              <div style="font-size: 10px;">
                 <span style="font-weight: 700;">Date:</span> ${escapeHtml(formatDate(report.dateTime || ''))}
               </div>
             </div>
+    `
+
+    const ticketSection = `
+            <div class="ticket-block" style="border: 1px solid #000; padding: 5mm; text-align: center; font-size: 10px;">
+              <div style="font-size: 7px; color: #666; margin-bottom: 2px; text-transform: uppercase; letter-spacing: 0.4px;">Incident Report Ticket</div>
+              <div style="font-size: 14px; font-weight: bold; font-family: monospace; margin-bottom: 4px; letter-spacing: 0.8px;">${escapeHtml(ticketCode)}</div>
+
+              <table style="width: 100%; border-collapse: collapse; border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; margin: 4px 0; font-size: 9px;">
+                <tr style="border-bottom: 1px solid #ccc;">
+                  <td style="width: 50%; padding: 3px; text-align: left; border-right: 1px solid #ccc;">
+                    <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Student Name</div>
+                    <div style="font-size: 9px; margin-top: 1px;">${escapeHtml(ticketStudentName)}</div>
+                  </td>
+                  <td style="width: 50%; padding: 3px; text-align: left;">
+                    <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Date & Time</div>
+                    <div style="font-size: 9px; margin-top: 1px;">${escapeHtml(formatDateTime(report.dateTime || ''))}</div>
+                  </td>
+                </tr>
+              </table>
+
+              <div style="text-align: left; padding: 2px 0; border-bottom: 1px solid #ccc; font-size: 9px;">
+                <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Location</div>
+                <div style="font-size: 9px; margin-top: 1px;">${escapeHtml(report.location || '')}</div>
+              </div>
+
+              <div style="text-align: left; padding: 2px 0; border-bottom: 1px solid #ccc; font-size: 9px;">
+                <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Incident</div>
+                <div style="font-size: 8px; margin-top: 1px; max-height: 18px; overflow: hidden;">${escapeHtml((report.description || '').substring(0, 60))}</div>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 3px;">
+                <div style="text-align: left; padding: 3px; border: 1px solid #ddd; border-radius: 2px; font-size: 9px;">
+                  <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Items</div>
+                  <div style="font-size: 12px; font-weight: bold; color: #d32f2f; margin-top: 1px;">${report.damageCount || 0}</div>
+                </div>
+                <div style="text-align: left; padding: 3px; border: 1px solid #ddd; border-radius: 2px; font-size: 9px;">
+                  <div style="font-size: 7px; font-weight: bold; color: #666; text-transform: uppercase;">Approved</div>
+                  <div style="font-size: 8px; margin-top: 1px;">${escapeHtml(formatDate(new Date().toISOString()))}</div>
+                </div>
+              </div>
+
+              <div style="font-size: 7px; color: #666; margin-top: 4px; text-align: center;">Keep this ticket for records</div>
+            </div>
+    `
+
+    const bodyContent =
+      mode === 'incident-report'
+        ? incidentReportSection
+        : mode === 'incident-ticket'
+          ? ticketSection
+          : `${incidentReportSection}
+            <div style="border-top: 2px dashed #999; margin: 112px 0 22px; padding: 4px 0 0 0;"></div>
+            ${ticketSection}`
+
+    printWindow.document.write(`
+      <html>
+        <head>
+          <title>${documentTitle}</title>
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; background: #fff; color: #111; font-family: Arial, sans-serif; }
+            .page { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 10mm 14mm 8mm; }
+            .top { display: grid; grid-template-columns: 1fr 230px; gap: 10px; align-items: start; margin-bottom: 10px; }
+            .brand { display: flex; align-items: flex-start; gap: 10px; }
+            .logo { width: 42px; height: 42px; object-fit: contain; }
+            .title-1 { font-size: 18px; font-weight: 700; letter-spacing: .2px; line-height: 1.15; text-transform: uppercase; }
+            .title-2 { font-size: 18px; font-weight: 700; line-height: 1.15; text-transform: uppercase; }
+            .title-3 { font-size: 13px; font-weight: 700; margin-top: 2px; text-transform: uppercase; }
+
+            table { width: 100%; border-collapse: collapse; }
+            .meta th, .meta td { border: 1px solid #000; padding: 4px 6px; font-size: 11px; text-align: left; }
+            .meta .head { background: #000; color: #fff; font-weight: 700; font-size: 12px; }
+
+            .form { border: 2px solid #000; margin-top: 8px; }
+            .form td { border: 1px solid #000; padding: 3px 5px; font-size: 11px; vertical-align: top; }
+            .label { font-weight: 700; }
+            .value { white-space: pre-wrap; word-break: break-word; overflow: hidden; }
+            .h-witness { height: 58px; }
+            .h-desc { height: 168px; }
+            .h-injury { height: 58px; }
+            .h-emergency { height: 74px; }
+            .h-response { height: 82px; }
+
+            .sign-row { margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; font-size: 11px; }
+            .sign-label { font-weight: 700; margin-bottom: 12px; }
+            .line { border-bottom: 1px solid #000; height: 14px; margin-bottom: 4px; }
+            .small { font-weight: 700; }
+            .ticket-block { break-inside: avoid; page-break-inside: avoid; }
+
+            @media print {
+              .page { margin: 0; width: auto; min-height: auto; padding: 10mm 14mm 8mm; }
+              @page { 
+                size: A4 portrait; 
+                margin: 0;
+              }
+              body { margin: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="page">
+            ${bodyContent}
           </div>
         </body>
       </html>
@@ -539,6 +688,7 @@ export default function ReportsTab({ onBrokenItemsUpdate }: ReportsTabProps) {
               onEdit={handleEditIncident}
               onDelete={handleDeleteIncident}
               onPrint={handlePrintIncident}
+              canChangeStatus={accessMode === 'admin'}
             />
           </div>
         )}

@@ -1,6 +1,6 @@
 'use client'
 
-import { Edit2, FileText, MoreHorizontal, Printer, Trash2, ChevronDown } from 'lucide-react'
+import { Edit2, FileText, MoreHorizontal, Printer, Trash2, ChevronDown, Ticket } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import ConfirmDialog from '@/components/ui/ConfirmDialog'
 
@@ -24,15 +24,25 @@ type IncidentReport = {
   status?: string
 }
 
+type PrintMode = 'incident-report' | 'incident-ticket' | 'both'
+
 type Props = {
   items?: IncidentReport[]
   onStatusChange?: (id: string, status: 'Pending' | 'Approved' | 'Rejected' | 'Resolved') => Promise<void> | void
   onEdit?: (report: IncidentReport) => void
   onDelete?: (id: string) => Promise<void> | void
-  onPrint?: (report: IncidentReport) => void
+  onPrint?: (report: IncidentReport, mode: PrintMode) => void
+  canChangeStatus?: boolean
 }
 
-export default function IncidentReportsTable({ items = [], onStatusChange, onEdit, onDelete, onPrint }: Props) {
+export default function IncidentReportsTable({
+  items = [],
+  onStatusChange,
+  onEdit,
+  onDelete,
+  onPrint,
+  canChangeStatus = true,
+}: Props) {
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -42,6 +52,7 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
   const [openSortDropdown, setOpenSortDropdown] = useState(false)
   const [openStatusDropdown, setOpenStatusDropdown] = useState(false)
   const [openStatusDropdownId, setOpenStatusDropdownId] = useState<string | null>(null)
+  const [printTargetReport, setPrintTargetReport] = useState<IncidentReport | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const sortDropdownRef = useRef<HTMLDivElement>(null)
   const statusDropdownRef = useRef<HTMLDivElement>(null)
@@ -182,6 +193,29 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
     setConfirmDeleteId(null)
   }
 
+  const handleOpenPrintDialog = (report: IncidentReport) => {
+    setPrintTargetReport(report)
+    setOpenMenu(null)
+  }
+
+  const handleClosePrintDialog = () => {
+    setPrintTargetReport(null)
+  }
+
+  const handlePrintSelection = (mode: PrintMode) => {
+    if (!printTargetReport) return
+
+    const normalizedStatus = String(printTargetReport.status || '').toLowerCase()
+    const canPrintTicket = normalizedStatus === 'approved' || normalizedStatus === 'resolved'
+    if ((mode === 'incident-ticket' || mode === 'both') && !canPrintTicket) {
+      alert('Ticket printing is available only for approved or resolved incident reports.')
+      return
+    }
+
+    onPrint?.(printTargetReport, mode)
+    setPrintTargetReport(null)
+  }
+
   return (
     <div className="overflow-visible">
       {/* Head */}
@@ -319,14 +353,18 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
                 className="relative"
               >
                 <button
-                  onClick={() => setOpenStatusDropdownId(openStatusDropdownId === row.id ? null : row.id)}
-                  disabled={updatingId === row.id}
-                  className={`h-8 w-full rounded-md border border-white/10 px-2 py-1 text-xs font-medium outline-none focus:border-white/30 disabled:opacity-60 flex items-center justify-between ${getStatusClasses(row.status || 'Pending')}`}
+                  onClick={() => {
+                    if (!canChangeStatus) return
+                    setOpenStatusDropdownId(openStatusDropdownId === row.id ? null : row.id)
+                  }}
+                  disabled={updatingId === row.id || !canChangeStatus}
+                  title={!canChangeStatus ? 'Only admin can change report status' : undefined}
+                  className={`h-8 w-full rounded-md border border-white/10 px-2 py-1 text-xs font-medium outline-none focus:border-white/30 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-between ${getStatusClasses(row.status || 'Pending')}`}
                 >
                   <span>{row.status || 'Pending'}</span>
                   <ChevronDown size={14} />
                 </button>
-                {openStatusDropdownId === row.id && (
+                {openStatusDropdownId === row.id && canChangeStatus && (
                   <div className="absolute top-full left-0 mt-1 bg-slate-900 border border-white/10 rounded-md overflow-hidden z-50 min-w-full">
                     {statusOptions.map((status) => (
                       <button
@@ -351,7 +389,10 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
                 className="flex justify-end relative"
               >
                 <button
-                  onClick={() => setOpenMenu(openMenu === row.id ? null : row.id)}
+                  onClick={() => {
+                    const nextOpenState = openMenu === row.id ? null : row.id
+                    setOpenMenu(nextOpenState)
+                  }}
                   className="h-8 w-8 rounded-md bg-white/5 hover:bg-white/10 p-0 inline-flex items-center justify-center"
                 >
                   <MoreHorizontal size={16} />
@@ -371,13 +412,12 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
                     </button>
                     <button
                       onClick={() => {
-                        onPrint?.(row)
-                        setOpenMenu(null)
+                        handleOpenPrintDialog(row)
                       }}
                       className="w-full flex items-center gap-2 px-3 py-2 text-xs text-white/90 hover:bg-white/10"
                     >
                       <Printer size={14} />
-                      Print
+                      Print...
                     </button>
                     <button
                       onClick={(e) => {
@@ -431,6 +471,70 @@ export default function IncidentReportsTable({ items = [], onStatusChange, onEdi
         onConfirm={handleConfirmDelete}
         onCancel={handleCancelDelete}
       />
+
+      {printTargetReport && (
+        <div className="fixed inset-0 z-200 flex items-center justify-center">
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={handleClosePrintDialog}
+          />
+
+          <div className="relative z-10 w-full max-w-sm rounded-2xl border border-white/10 bg-black p-6 shadow-2xl">
+            <div className="flex flex-col items-center text-center">
+              <div className="mb-4">
+                <div className="rounded-full bg-blue-500/20 p-3">
+                  <Printer size={32} className="text-blue-300" strokeWidth={1.5} />
+                </div>
+              </div>
+
+              <h3 className="mb-2 text-xl font-bold text-white">Select Print Option</h3>
+              <p className="mb-6 text-sm leading-relaxed text-white/60">
+                Choose what to print for this incident report.
+              </p>
+
+              {!['approved', 'resolved'].includes(String(printTargetReport.status || '').toLowerCase()) && (
+                <div className="mb-4 w-full rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-200">
+                  Ticket printing is available only after this report is approved or resolved.
+                </div>
+              )}
+
+              <div className="w-full space-y-2">
+                <button
+                  onClick={() => handlePrintSelection('incident-report')}
+                  className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                >
+                  <FileText size={16} className="text-white/80" />
+                  Print Full Incident Report
+                </button>
+                {['approved', 'resolved'].includes(String(printTargetReport.status || '').toLowerCase()) && (
+                  <>
+                    <button
+                      onClick={() => handlePrintSelection('incident-ticket')}
+                      className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                    >
+                      <Ticket size={16} className="text-white/80" />
+                      Print Incident Ticket Only
+                    </button>
+                    <button
+                      onClick={() => handlePrintSelection('both')}
+                      className="flex w-full items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                    >
+                      <Printer size={16} />
+                      Print Both (Report + Ticket)
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={handleClosePrintDialog}
+                  className="mt-2 w-full rounded-lg border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
